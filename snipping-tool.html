@@ -1,0 +1,733 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Snipping Tool</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Segoe UI', Meiryo, sans-serif;
+      background: #1e1e2e;
+      color: #cdd6f4;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* ─── Header Toolbar ─── */
+    #toolbar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      background: #181825;
+      border-bottom: 1px solid #313244;
+      flex-shrink: 0;
+      flex-wrap: wrap;
+    }
+
+    #toolbar .sep {
+      width: 1px;
+      height: 28px;
+      background: #45475a;
+      margin: 0 4px;
+    }
+
+    button.tb {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 10px;
+      border: 1px solid #45475a;
+      border-radius: 6px;
+      background: #313244;
+      color: #cdd6f4;
+      cursor: pointer;
+      font-size: 13px;
+      transition: background 0.15s, border-color 0.15s;
+      white-space: nowrap;
+    }
+    button.tb:hover { background: #45475a; border-color: #89b4fa; }
+    button.tb.active {
+      background: #89b4fa;
+      color: #1e1e2e;
+      border-color: #89b4fa;
+    }
+    button.tb:disabled { opacity: 0.35; cursor: default; }
+
+    .tool-icon { font-size: 16px; }
+
+    /* Color picker row */
+    #colorRow {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    #colorRow label { font-size: 12px; color: #a6adc8; }
+    #colorPicker {
+      width: 30px;
+      height: 28px;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+      padding: 2px;
+      background: #313244;
+    }
+    #strokeSize {
+      width: 60px;
+      accent-color: #89b4fa;
+    }
+
+    /* Status bar */
+    #statusBar {
+      font-size: 12px;
+      color: #a6adc8;
+      margin-left: auto;
+      padding-right: 4px;
+    }
+
+    /* ─── Main canvas area ─── */
+    #main {
+      flex: 1;
+      overflow: auto;
+      display: flex;
+      align-items: flex-start;
+      justify-content: flex-start;
+      background: #181825;
+      position: relative;
+    }
+
+    #canvasWrapper {
+      position: relative;
+      margin: auto;
+      display: none;
+    }
+
+    /* The base (screenshot) canvas */
+    #baseCanvas { display: block; }
+
+    /* Overlay canvas for drawing / selection UI */
+    #drawCanvas {
+      position: absolute;
+      top: 0; left: 0;
+      display: block;
+    }
+
+    /* Welcome screen */
+    #welcome {
+      margin: auto;
+      text-align: center;
+      padding: 40px;
+    }
+    #welcome h1 { font-size: 28px; color: #89b4fa; margin-bottom: 10px; }
+    #welcome p  { font-size: 14px; color: #a6adc8; margin-bottom: 24px; line-height: 1.7; }
+    #welcome .hint {
+      background: #313244;
+      border-radius: 8px;
+      padding: 12px 20px;
+      font-size: 13px;
+      color: #a6adc8;
+      text-align: left;
+      display: inline-block;
+    }
+    #welcome .hint li { margin: 4px 0; }
+
+    /* Copy flash notification */
+    #copyNotice {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%) translateY(60px);
+      background: #a6e3a1;
+      color: #1e1e2e;
+      padding: 8px 20px;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      transition: transform 0.25s ease;
+      pointer-events: none;
+      z-index: 9999;
+    }
+    #copyNotice.show { transform: translateX(-50%) translateY(0); }
+
+    /* Crop selection overlay */
+    #selectionBox {
+      position: absolute;
+      border: 2px dashed #89b4fa;
+      background: rgba(137, 180, 250, 0.08);
+      pointer-events: none;
+      display: none;
+    }
+
+    /* Cursor styles per tool */
+    .cur-crosshair { cursor: crosshair !important; }
+    .cur-text      { cursor: text !important; }
+    .cur-move      { cursor: move !important; }
+    .cur-default   { cursor: default !important; }
+
+    /* Floating text input */
+    #floatInput {
+      position: absolute;
+      border: 2px dashed #89b4fa;
+      background: rgba(0,0,0,0.55);
+      color: #fff;
+      font-size: 16px;
+      padding: 4px 8px;
+      outline: none;
+      resize: both;
+      overflow: hidden;
+      display: none;
+      min-width: 60px;
+      min-height: 28px;
+      z-index: 10;
+    }
+  </style>
+</head>
+<body>
+
+<!-- ─── Toolbar ─── -->
+<div id="toolbar">
+
+  <!-- Capture -->
+  <button class="tb" id="btnCapture" title="画面をキャプチャ (F5)">
+    <span class="tool-icon">📷</span> キャプチャ
+  </button>
+
+  <div class="sep"></div>
+
+  <!-- Tools -->
+  <button class="tb" id="toolCrop"   title="範囲選択・トリミング" disabled>
+    <span class="tool-icon">✂️</span> トリミング
+  </button>
+  <button class="tb" id="toolPen"    title="ペン" disabled>
+    <span class="tool-icon">✏️</span> ペン
+  </button>
+  <button class="tb" id="toolMarker" title="マーカー（半透明）" disabled>
+    <span class="tool-icon">🖊️</span> マーカー
+  </button>
+  <button class="tb" id="toolRect"   title="矩形" disabled>
+    <span class="tool-icon">⬜</span> 矩形
+  </button>
+  <button class="tb" id="toolArrow"  title="矢印" disabled>
+    <span class="tool-icon">➡️</span> 矢印
+  </button>
+  <button class="tb" id="toolText"   title="テキスト" disabled>
+    <span class="tool-icon">🔤</span> テキスト
+  </button>
+
+  <div class="sep"></div>
+
+  <!-- Color / size -->
+  <div id="colorRow">
+    <label>色</label>
+    <input type="color" id="colorPicker" value="#ff0000">
+    <label>太さ</label>
+    <input type="range" id="strokeSize" min="1" max="30" value="3">
+  </div>
+
+  <div class="sep"></div>
+
+  <!-- Actions -->
+  <button class="tb" id="btnUndo"   title="元に戻す (Ctrl+Z)" disabled>↩ 元に戻す</button>
+  <button class="tb" id="btnClear"  title="編集をクリア" disabled>🗑 クリア</button>
+  <button class="tb" id="btnCopy"   title="クリップボードにコピー (Ctrl+C)" disabled>📋 コピー</button>
+  <button class="tb" id="btnSave"   title="PNG で保存 (Ctrl+S)" disabled>💾 保存</button>
+
+  <span id="statusBar">キャプチャ待機中</span>
+</div>
+
+<!-- ─── Canvas area ─── -->
+<div id="main">
+  <div id="welcome">
+    <h1>📷 Snipping Tool</h1>
+    <p>「キャプチャ」ボタンを押すか <strong>F5</strong> キーを押して<br>画面・ウィンドウ・タブを選択してください。</p>
+    <ul class="hint">
+      <li>✂️ <b>トリミング</b> — ドラッグで範囲を切り抜き</li>
+      <li>✏️ <b>ペン / マーカー</b> — フリーハンド描画</li>
+      <li>⬜ <b>矩形 / 矢印</b> — 図形アノテーション</li>
+      <li>🔤 <b>テキスト</b> — クリックで文字を追加</li>
+      <li>📋 <b>Ctrl+C</b> — クリップボードへコピー</li>
+      <li>💾 <b>Ctrl+S</b> — PNG 保存</li>
+      <li>↩ <b>Ctrl+Z</b> — 元に戻す</li>
+    </ul>
+  </div>
+
+  <div id="canvasWrapper">
+    <canvas id="baseCanvas"></canvas>
+    <canvas id="drawCanvas"></canvas>
+    <div id="selectionBox"></div>
+    <textarea id="floatInput" rows="1"></textarea>
+  </div>
+</div>
+
+<!-- Copy notification -->
+<div id="copyNotice">✅ クリップボードにコピーしました</div>
+
+<script>
+(() => {
+'use strict';
+
+// ─── Elements ───────────────────────────────────────────────
+const welcome      = document.getElementById('welcome');
+const canvasWrap   = document.getElementById('canvasWrapper');
+const baseCanvas   = document.getElementById('baseCanvas');
+const drawCanvas   = document.getElementById('drawCanvas');
+const selBox       = document.getElementById('selectionBox');
+const floatInput   = document.getElementById('floatInput');
+const statusBar    = document.getElementById('statusBar');
+const copyNotice   = document.getElementById('copyNotice');
+
+const btnCapture   = document.getElementById('btnCapture');
+const toolCrop     = document.getElementById('toolCrop');
+const toolPen      = document.getElementById('toolPen');
+const toolMarker   = document.getElementById('toolMarker');
+const toolRect     = document.getElementById('toolRect');
+const toolArrow    = document.getElementById('toolArrow');
+const toolText     = document.getElementById('toolText');
+const btnUndo      = document.getElementById('btnUndo');
+const btnClear     = document.getElementById('btnClear');
+const btnCopy      = document.getElementById('btnCopy');
+const btnSave      = document.getElementById('btnSave');
+const colorPicker  = document.getElementById('colorPicker');
+const strokeSize   = document.getElementById('strokeSize');
+
+const baseCtx = baseCanvas.getContext('2d');
+const drawCtx = drawCanvas.getContext('2d');
+
+// ─── State ──────────────────────────────────────────────────
+let currentTool = 'crop';   // crop | pen | marker | rect | arrow | text
+let isDrawing   = false;
+let hasCapture  = false;
+let startX = 0, startY = 0;
+let snapshotHistory = [];    // undo stack (draw canvas ImageData)
+let currentSnap = null;      // snapshot before current stroke
+
+// ─── Cursor map ─────────────────────────────────────────────
+const cursorMap = {
+  crop: 'cur-crosshair', pen: 'cur-crosshair', marker: 'cur-crosshair',
+  rect: 'cur-crosshair', arrow: 'cur-crosshair', text: 'cur-text'
+};
+
+// ─── Tool selection ──────────────────────────────────────────
+const toolBtns = { crop: toolCrop, pen: toolPen, marker: toolMarker,
+                   rect: toolRect, arrow: toolArrow, text: toolText };
+
+function selectTool(name) {
+  currentTool = name;
+  Object.entries(toolBtns).forEach(([k, btn]) =>
+    btn.classList.toggle('active', k === name));
+  drawCanvas.className = cursorMap[name] || 'cur-crosshair';
+  commitFloatText();
+}
+
+toolCrop  .addEventListener('click', () => selectTool('crop'));
+toolPen   .addEventListener('click', () => selectTool('pen'));
+toolMarker.addEventListener('click', () => selectTool('marker'));
+toolRect  .addEventListener('click', () => selectTool('rect'));
+toolArrow .addEventListener('click', () => selectTool('arrow'));
+toolText  .addEventListener('click', () => selectTool('text'));
+
+// ─── Capture ─────────────────────────────────────────────────
+async function startCapture() {
+  try {
+    statusBar.textContent = '画面を選択してください…';
+    const stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { cursor: 'always' },
+      audio: false
+    });
+    const track   = stream.getVideoTracks()[0];
+    const settings = track.getSettings();
+    const W = settings.width  || 1280;
+    const H = settings.height || 720;
+
+    const video = document.createElement('video');
+    video.srcObject = stream;
+    await video.play();
+
+    // Grab single frame
+    baseCanvas.width  = W;
+    baseCanvas.height = H;
+    drawCanvas.width  = W;
+    drawCanvas.height = H;
+    baseCtx.drawImage(video, 0, 0, W, H);
+
+    stream.getTracks().forEach(t => t.stop());
+
+    // Show canvas area
+    welcome.style.display = 'none';
+    canvasWrap.style.display = 'block';
+
+    // Reset draw layer
+    drawCtx.clearRect(0, 0, W, H);
+    snapshotHistory = [];
+    hasCapture = true;
+
+    enableButtons();
+    selectTool('crop');
+    statusBar.textContent = `${W} × ${H} px`;
+  } catch (e) {
+    statusBar.textContent = 'キャプチャがキャンセルされました';
+    console.warn(e);
+  }
+}
+
+function enableButtons() {
+  [toolCrop, toolPen, toolMarker, toolRect, toolArrow, toolText,
+   btnUndo, btnClear, btnCopy, btnSave].forEach(b => b.disabled = false);
+}
+
+btnCapture.addEventListener('click', startCapture);
+
+// ─── Helpers ──────────────────────────────────────────────────
+function getCanvasPos(e) {
+  const r = drawCanvas.getBoundingClientRect();
+  const scaleX = drawCanvas.width  / r.width;
+  const scaleY = drawCanvas.height / r.height;
+  return {
+    x: (e.clientX - r.left) * scaleX,
+    y: (e.clientY - r.top)  * scaleY
+  };
+}
+
+function saveSnapshot() {
+  currentSnap = drawCtx.getImageData(0, 0, drawCanvas.width, drawCanvas.height);
+}
+
+function pushUndo(snap) {
+  snapshotHistory.push(snap);
+  if (snapshotHistory.length > 50) snapshotHistory.shift();
+}
+
+function getColor(alpha = 1) {
+  const hex = colorPicker.value;
+  const r = parseInt(hex.slice(1,3),16);
+  const g = parseInt(hex.slice(3,5),16);
+  const b = parseInt(hex.slice(5,7),16);
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
+function getLineWidth() { return parseInt(strokeSize.value); }
+
+// ─── Selection box (crop tool) ───────────────────────────────
+let selStart = null, selEnd = null;
+
+function showSelBox(x1,y1,x2,y2) {
+  const r = drawCanvas.getBoundingClientRect();
+  const scaleX = r.width  / drawCanvas.width;
+  const scaleY = r.height / drawCanvas.height;
+  const lx = Math.min(x1,x2)*scaleX + r.left + window.scrollX - canvasWrap.getBoundingClientRect().left - window.scrollX;
+  const ly = Math.min(y1,y2)*scaleY + r.top  + window.scrollY - canvasWrap.getBoundingClientRect().top  - window.scrollY;
+  const lw = Math.abs(x2-x1)*scaleX;
+  const lh = Math.abs(y2-y1)*scaleY;
+  selBox.style.display = 'block';
+  selBox.style.left   = lx+'px';
+  selBox.style.top    = ly+'px';
+  selBox.style.width  = lw+'px';
+  selBox.style.height = lh+'px';
+}
+
+function hideSelBox() { selBox.style.display = 'none'; }
+
+function applyCrop() {
+  if (!selStart || !selEnd) return;
+  const x1 = Math.round(Math.min(selStart.x, selEnd.x));
+  const y1 = Math.round(Math.min(selStart.y, selEnd.y));
+  const w  = Math.round(Math.abs(selEnd.x - selStart.x));
+  const h  = Math.round(Math.abs(selEnd.y - selStart.y));
+  if (w < 4 || h < 4) return;
+
+  // Merge base + draw → temp, then crop
+  const tmp = document.createElement('canvas');
+  tmp.width = w; tmp.height = h;
+  const tctx = tmp.getContext('2d');
+  tctx.drawImage(baseCanvas, x1, y1, w, h, 0, 0, w, h);
+  tctx.drawImage(drawCanvas, x1, y1, w, h, 0, 0, w, h);
+
+  baseCanvas.width  = w; baseCanvas.height = h;
+  drawCanvas.width  = w; drawCanvas.height = h;
+  baseCtx.drawImage(tmp, 0, 0);
+  drawCtx.clearRect(0,0,w,h);
+  snapshotHistory = [];
+  selStart = selEnd = null;
+  hideSelBox();
+  statusBar.textContent = `${w} × ${h} px (トリミング済)`;
+}
+
+// ─── Arrow drawing ────────────────────────────────────────────
+function drawArrow(ctx, x1, y1, x2, y2, lw, color) {
+  const hw = Math.max(lw * 3, 10);
+  const hl = Math.max(lw * 5, 16);
+  const angle = Math.atan2(y2 - y1, x2 - x1);
+  const tx = x2 - hl * Math.cos(angle);
+  const ty = y2 - hl * Math.sin(angle);
+
+  ctx.strokeStyle = color;
+  ctx.lineWidth   = lw;
+  ctx.lineCap     = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(tx, ty);
+  ctx.stroke();
+
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(x2, y2);
+  ctx.lineTo(tx - hw * Math.sin(angle), ty + hw * Math.cos(angle));
+  ctx.lineTo(tx + hw * Math.sin(angle), ty - hw * Math.cos(angle));
+  ctx.closePath();
+  ctx.fill();
+}
+
+// ─── Mouse events ──────────────────────────────────────────────
+drawCanvas.addEventListener('mousedown', e => {
+  if (!hasCapture || e.button !== 0) return;
+  commitFloatText();
+  const pos = getCanvasPos(e);
+
+  if (currentTool === 'text') {
+    showFloatInput(pos.x, pos.y);
+    return;
+  }
+
+  isDrawing = true;
+  startX = pos.x;
+  startY = pos.y;
+
+  if (currentTool === 'crop') {
+    selStart = pos;
+    selEnd   = null;
+    hideSelBox();
+    return;
+  }
+
+  saveSnapshot();
+
+  if (currentTool === 'pen' || currentTool === 'marker') {
+    drawCtx.beginPath();
+    drawCtx.moveTo(pos.x, pos.y);
+  }
+});
+
+drawCanvas.addEventListener('mousemove', e => {
+  if (!hasCapture) return;
+  const pos = getCanvasPos(e);
+
+  if (currentTool === 'crop' && isDrawing) {
+    selEnd = pos;
+    showSelBox(selStart.x, selStart.y, pos.x, pos.y);
+    return;
+  }
+
+  if (!isDrawing) return;
+
+  const lw    = getLineWidth();
+  const color = getColor(currentTool === 'marker' ? 0.38 : 1);
+
+  if (currentTool === 'pen' || currentTool === 'marker') {
+    drawCtx.globalCompositeOperation = 'source-over';
+    drawCtx.strokeStyle = color;
+    drawCtx.lineWidth   = currentTool === 'marker' ? lw * 4 : lw;
+    drawCtx.lineCap     = 'round';
+    drawCtx.lineJoin    = 'round';
+    drawCtx.lineTo(pos.x, pos.y);
+    drawCtx.stroke();
+  } else {
+    // Restore snapshot then draw shape preview
+    drawCtx.putImageData(currentSnap, 0, 0);
+    const solidColor = getColor(1);
+    if (currentTool === 'rect') {
+      drawCtx.strokeStyle = solidColor;
+      drawCtx.lineWidth   = lw;
+      drawCtx.strokeRect(startX, startY, pos.x - startX, pos.y - startY);
+    } else if (currentTool === 'arrow') {
+      drawArrow(drawCtx, startX, startY, pos.x, pos.y, lw, solidColor);
+    }
+  }
+});
+
+drawCanvas.addEventListener('mouseup', e => {
+  if (!hasCapture || !isDrawing) return;
+  const pos = getCanvasPos(e);
+  isDrawing = false;
+
+  if (currentTool === 'crop') {
+    selEnd = pos;
+    applyCrop();
+    return;
+  }
+
+  // Push undo before finalizing
+  if (currentSnap) pushUndo(currentSnap);
+});
+
+drawCanvas.addEventListener('mouseleave', e => {
+  if (isDrawing && (currentTool === 'pen' || currentTool === 'marker')) {
+    isDrawing = false;
+    if (currentSnap) pushUndo(currentSnap);
+  }
+});
+
+// ─── Float text input ──────────────────────────────────────────
+let floatPos = null;
+
+function showFloatInput(cx, cy) {
+  const r = canvasWrap.getBoundingClientRect();
+  const mw = canvasWrap.getBoundingClientRect();
+  const scaleX = drawCanvas.getBoundingClientRect().width  / drawCanvas.width;
+  const scaleY = drawCanvas.getBoundingClientRect().height / drawCanvas.height;
+
+  floatInput.style.left    = (cx * scaleX) + 'px';
+  floatInput.style.top     = (cy * scaleY) + 'px';
+  floatInput.style.display = 'block';
+  floatInput.style.color   = colorPicker.value;
+  floatInput.style.fontSize = Math.max(14, getLineWidth() * 5) + 'px';
+  floatInput.value = '';
+  floatInput.focus();
+  floatPos = { x: cx, y: cy };
+}
+
+function commitFloatText() {
+  if (floatInput.style.display === 'none' || !floatPos) return;
+  const txt = floatInput.value.trim();
+  if (txt) {
+    saveSnapshot();
+    const fs = Math.max(14, getLineWidth() * 5);
+    drawCtx.font      = `bold ${fs}px Segoe UI, Meiryo, sans-serif`;
+    drawCtx.fillStyle = colorPicker.value;
+    drawCtx.shadowColor = 'rgba(0,0,0,0.6)';
+    drawCtx.shadowBlur  = 3;
+    const lines = txt.split('\n');
+    lines.forEach((line, i) =>
+      drawCtx.fillText(line, floatPos.x, floatPos.y + fs + i * (fs + 4)));
+    drawCtx.shadowBlur = 0;
+    pushUndo(currentSnap);
+  }
+  floatInput.value = '';
+  floatInput.style.display = 'none';
+  floatPos = null;
+}
+
+floatInput.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { floatInput.value=''; commitFloatText(); }
+  if (e.key === 'Enter' && !e.shiftKey) { commitFloatText(); }
+  e.stopPropagation();
+});
+
+// ─── Merge base + draw into one canvas ────────────────────────
+function getMerged() {
+  const out = document.createElement('canvas');
+  out.width  = baseCanvas.width;
+  out.height = baseCanvas.height;
+  const ctx = out.getContext('2d');
+  ctx.drawImage(baseCanvas, 0, 0);
+  ctx.drawImage(drawCanvas, 0, 0);
+  return out;
+}
+
+// ─── Copy to clipboard ─────────────────────────────────────────
+async function copyToClipboard() {
+  if (!hasCapture) return;
+  try {
+    const merged = getMerged();
+    merged.toBlob(async blob => {
+      try {
+        await navigator.clipboard.write([
+          new ClipboardItem({ 'image/png': blob })
+        ]);
+        flashCopyNotice();
+      } catch (err) {
+        // Fallback: open in new tab
+        const url = URL.createObjectURL(blob);
+        window.open(url, '_blank');
+        statusBar.textContent = '⚠ 新しいタブで開きました（右クリック→コピー）';
+      }
+    }, 'image/png');
+  } catch(e) { console.error(e); }
+}
+
+function flashCopyNotice() {
+  copyNotice.classList.add('show');
+  setTimeout(() => copyNotice.classList.remove('show'), 2200);
+}
+
+// ─── Save ──────────────────────────────────────────────────────
+function saveImage() {
+  if (!hasCapture) return;
+  const merged = getMerged();
+  const a = document.createElement('a');
+  const ts = new Date().toISOString().replace(/[:.]/g,'-').slice(0,-5);
+  a.download = `snip_${ts}.png`;
+  a.href = merged.toDataURL('image/png');
+  a.click();
+  statusBar.textContent = `保存: snip_${ts}.png`;
+}
+
+// ─── Undo ──────────────────────────────────────────────────────
+function undo() {
+  if (!snapshotHistory.length) return;
+  const prev = snapshotHistory.pop();
+  drawCtx.putImageData(prev, 0, 0);
+  hideSelBox();
+}
+
+// ─── Clear draw layer ──────────────────────────────────────────
+function clearDraw() {
+  saveSnapshot();
+  pushUndo(currentSnap);
+  drawCtx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
+  hideSelBox();
+}
+
+// ─── Button wiring ─────────────────────────────────────────────
+btnUndo .addEventListener('click', undo);
+btnClear.addEventListener('click', clearDraw);
+btnCopy .addEventListener('click', copyToClipboard);
+btnSave .addEventListener('click', saveImage);
+
+// ─── Keyboard shortcuts ────────────────────────────────────────
+document.addEventListener('keydown', async e => {
+  if (e.target === floatInput) return;
+
+  const ctrl = e.ctrlKey || e.metaKey;
+
+  if (e.key === 'F5')          { e.preventDefault(); startCapture(); return; }
+  if (ctrl && e.key === 'z')   { e.preventDefault(); undo();           return; }
+  if (ctrl && e.key === 's')   { e.preventDefault(); saveImage();      return; }
+  if (ctrl && e.key === 'c')   { e.preventDefault(); copyToClipboard(); return; }
+
+  // Tool shortcuts
+  if (!ctrl) {
+    if (e.key === 'c' || e.key === 'C') selectTool('crop');
+    if (e.key === 'p' || e.key === 'P') selectTool('pen');
+    if (e.key === 'm' || e.key === 'M') selectTool('marker');
+    if (e.key === 'r' || e.key === 'R') selectTool('rect');
+    if (e.key === 'a' || e.key === 'A') selectTool('arrow');
+    if (e.key === 't' || e.key === 'T') selectTool('text');
+  }
+});
+
+// ─── Touch support (basic) ─────────────────────────────────────
+function toMouseEvt(te) {
+  const t = te.touches[0];
+  return { clientX: t.clientX, clientY: t.clientY, button: 0 };
+}
+drawCanvas.addEventListener('touchstart', e => {
+  e.preventDefault();
+  drawCanvas.dispatchEvent(new MouseEvent('mousedown', toMouseEvt(e)));
+}, { passive: false });
+drawCanvas.addEventListener('touchmove', e => {
+  e.preventDefault();
+  drawCanvas.dispatchEvent(new MouseEvent('mousemove', toMouseEvt(e)));
+}, { passive: false });
+drawCanvas.addEventListener('touchend', e => {
+  e.preventDefault();
+  drawCanvas.dispatchEvent(new MouseEvent('mouseup', {}));
+}, { passive: false });
+
+})();
+</script>
+</body>
+</html>
